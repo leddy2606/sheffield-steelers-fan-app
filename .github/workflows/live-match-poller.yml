@@ -6,18 +6,24 @@ on:
     # Fixed wake-ups cover common UK afternoon/evening face-off windows even
     # when GitHub coalesces or skips the high-frequency schedule above.
     - cron: "37 12,14,16,18 * * *"
+  # Whichever scheduled workflow wakes first can establish the match poller.
+  # Ignore bot-triggered refreshes below so the poller cannot chain itself.
+  workflow_run:
+    workflows: [Refresh and publish]
+    branches: [main]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
   actions: write
   contents: read
 
-concurrency:
-  group: live-match-poller
-  cancel-in-progress: true
-
 jobs:
   poll:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'schedule'
+    concurrency:
+      group: live-match-poller
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
@@ -36,6 +42,8 @@ jobs:
         run: |
           sleep "$WAIT_SECONDS"
           while [ "$(date +%s)" -le "$END_EPOCH" ]; do
-            gh workflow run refresh-and-publish.yml --ref main
+            if ! gh workflow run refresh-and-publish.yml --ref main; then
+              echo "::warning::Could not trigger this refresh; will try at the next interval."
+            fi
             sleep 300
           done

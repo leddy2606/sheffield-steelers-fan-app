@@ -13,16 +13,18 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
+  pages: read
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  # Finish publishing an in-flight snapshot before running another refresh.
+  cancel-in-progress: false
 
 jobs:
   refresh:
     runs-on: ubuntu-latest
+    outputs:
+      uploaded: ${{ steps.upload.outcome == 'success' }}
     steps:
       - uses: actions/checkout@v4
       - name: Check scheduled match window without contacting external sites
@@ -52,8 +54,39 @@ jobs:
       - uses: actions/configure-pages@v5
         if: github.event_name != 'schedule' || github.event.schedule == '17 */3 * * *' || steps.window.outputs.active == 'true'
       - uses: actions/upload-pages-artifact@v3
+        id: upload
         if: github.event_name != 'schedule' || github.event.schedule == '17 */3 * * *' || steps.window.outputs.active == 'true'
         with:
           path: public
+
+  deploy:
+    needs: refresh
+    if: needs.refresh.outputs.uploaded == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - name: Wait for the Pages package to become visible
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in {1..8}; do
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages" \
+              --jq '[.artifacts[] | select(.name == "github-pages" and .expired == false)] | length') || count=0
+            if [ "$count" = 1 ]; then exit 0; fi
+            if [ "$count" -gt 1 ]; then
+              echo "::error::More than one Pages package is visible for this run."
+              exit 1
+            fi
+            if [ "$attempt" -lt 8 ]; then sleep 3; fi
+          done
+          echo "::error::The uploaded Pages package was not visible in time."
+          exit 1
       - uses: actions/deploy-pages@v4
-        if: github.event_name != 'schedule' || github.event.schedule == '17 */3 * * *' || steps.window.outputs.active == 'true'
+        id: publish

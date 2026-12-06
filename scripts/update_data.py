@@ -7,7 +7,9 @@ import io
 import json
 import re
 import ssl
+import time
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -85,6 +87,18 @@ def fetch_bytes(path: str) -> bytes:
 
 def fetch(path: str) -> str:
     return fetch_bytes(path).decode("utf-8", "ignore")
+
+
+def fetch_schedule(path: str) -> str:
+    """Retry a temporary EIHL gateway error without retrying permanent failures."""
+    for attempt in range(3):
+        try:
+            return fetch(path)
+        except urllib.error.HTTPError as error:
+            if error.code not in (502, 503, 504) or attempt == 2:
+                raise
+            error.close()
+            time.sleep(2 ** (attempt + 1))
 
 
 def fetch_url(url: str) -> str:
@@ -352,7 +366,7 @@ def add_ticket_links(games: list[dict]) -> None:
 
 
 def parse_schedule(season_id: int, competition: str) -> list[dict]:
-    season_page = fetch(f"/schedule?id_season={season_id}")
+    season_page = fetch_schedule(f"/schedule?id_season={season_id}")
     team_option = re.search(
         rf'<option value="([^"]*id_team=\d+)"[^>]*>\s*{re.escape(TEAM)}\s*</option>',
         season_page,

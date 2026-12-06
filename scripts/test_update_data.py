@@ -1,8 +1,10 @@
 import unittest
+import urllib.error
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from scripts.update_data import (
+    fetch_schedule,
     fresher_live_score,
     is_result_score,
     parse_livescore_score,
@@ -18,6 +20,32 @@ def standings_page(team_label: str, team_slug: str) -> str:
       <td>10</td><td>14</td><td>4</td><td>3</td><td>3</td><td>0</td><td>34</td><td>23</td><td>0.70</td>
     </tr></tbody></table>
     """
+
+
+class ScheduleRetryTests(unittest.TestCase):
+    def error(self, code):
+        return urllib.error.HTTPError("https://www.eliteleague.co.uk/schedule", code, "Unavailable", {}, None)
+
+    @patch("scripts.update_data.time.sleep")
+    @patch("scripts.update_data.fetch")
+    def test_recovers_from_temporary_gateway_error(self, fetch, sleep):
+        fetch.side_effect = [self.error(503), "<schedule/>"]
+        self.assertEqual(fetch_schedule("/schedule"), "<schedule/>")
+        self.assertEqual(fetch.call_args_list, [call("/schedule"), call("/schedule")])
+        sleep.assert_called_once_with(2)
+
+    @patch("scripts.update_data.time.sleep")
+    @patch("scripts.update_data.fetch")
+    def test_retries_are_bounded_and_non_gateway_errors_are_not_retried(self, fetch, sleep):
+        for status, attempts in ((503, 3), (404, 1)):
+            with self.subTest(status=status):
+                fetch.reset_mock()
+                sleep.reset_mock()
+                fetch.side_effect = [self.error(status) for _ in range(attempts)]
+                with self.assertRaises(urllib.error.HTTPError):
+                    fetch_schedule("/schedule")
+                self.assertEqual(fetch.call_count, attempts)
+                self.assertEqual(sleep.call_count, attempts - 1)
 
 
 class StandingsTeamIdentityTests(unittest.TestCase):
