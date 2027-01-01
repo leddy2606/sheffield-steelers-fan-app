@@ -1,19 +1,34 @@
-"""Cheap schedule-only check used before making official-site requests."""
+"""Check the match window using recently published fixture data."""
 
-import json
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+
+if __package__:
+    from .match_window_source import load_schedule, timestamp
+else:
+    from match_window_source import load_schedule, timestamp
 
 
-payload = json.loads((Path(__file__).resolve().parents[1] / "data" / "app-data.json").read_text(encoding="utf-8"))
-now = datetime.now(timezone.utc)
-candidates = [payload.get("live_game"), payload.get("next_game"), *(payload.get("all_upcoming") or [])]
-active = False
-for game in candidates:
-    if not game or not game.get("starts_at"):
-        continue
-    starts = datetime.fromisoformat(game["starts_at"]).astimezone(timezone.utc)
-    if starts - timedelta(minutes=20) <= now <= starts + timedelta(hours=5):
-        active = True
-        break
-print(f"active={str(active).lower()}")
+def match_active(payload: dict, now: datetime, degraded: bool = False) -> bool:
+    candidates = [payload.get("live_game"), payload.get("next_game"),
+                  *(payload.get("all_upcoming") or []), *(payload.get("results") or [])[:1]]
+    # If the published feed is stale or inaccessible, allow an extra
+    # 90 minutes before the known start so a moved fixture can recover.
+    lead = timedelta(minutes=110 if degraded else 20)
+    for game in candidates:
+        if not game or not game.get("starts_at"):
+            continue
+        starts = timestamp(game["starts_at"])
+        if starts - lead <= now <= starts + timedelta(hours=5):
+            return True
+    return False
+
+
+def main() -> None:
+    now = datetime.now(timezone.utc)
+    payload, degraded = load_schedule(now)
+    active = match_active(payload, now, degraded)
+    print(f"active={str(active).lower()}")
+
+
+if __name__ == "__main__":
+    main()

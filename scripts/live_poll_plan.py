@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+
+if __package__:
+    from .match_window_source import load_schedule
+else:
+    from match_window_source import load_schedule
 
 
 def poll_plan(payload: dict, now: datetime) -> dict | None:
@@ -32,8 +35,9 @@ def poll_plan(payload: dict, now: datetime) -> dict | None:
 
 
 def main() -> None:
-    payload = json.loads((Path(__file__).resolve().parents[1] / "data" / "app-data.json").read_text(encoding="utf-8"))
-    plan = poll_plan(payload, datetime.now(timezone.utc))
+    now = datetime.now(timezone.utc)
+    payload, _ = load_schedule(now)
+    plan = poll_plan(payload, now)
     if not plan:
         print("ready=false")
         return

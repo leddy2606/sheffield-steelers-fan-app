@@ -5,7 +5,7 @@ on:
     - cron: "17 */3 * * *"
     # One standard five-minute schedule is substantially more reliable on GitHub
     # than many overlapping cron entries. Outside a scheduled match window it only
-    # runs the local timestamp check below and contacts no external sites.
+    # checks the latest published fixture data and contacts no official sites.
     - cron: "*/5 * * * *"
   workflow_dispatch:
   push:
@@ -27,7 +27,7 @@ jobs:
       uploaded: ${{ steps.upload.outcome == 'success' }}
     steps:
       - uses: actions/checkout@v4
-      - name: Check scheduled match window without contacting external sites
+      - name: Check scheduled match window without contacting official sites
         id: window
         run: python scripts/check_match_window.py >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
